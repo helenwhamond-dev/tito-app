@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Tito — bloquea apps con una tarjeta</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<style>
+  html, body { margin: 0; padding: 0; background: #E9E2D4; height: 100%; }
+  body {
+    font-family: 'Inter', -apple-system, system-ui, sans-serif;
+    color: #1F1B16;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  * { box-sizing: border-box; }
+
+  #stage {
+    width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(ellipse 80% 60% at 50% 0%, #F4EFE6 0%, #E9E2D4 60%, #DDD3BE 100%);
+    position: relative;
+  }
+  #stage::before {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(31,27,22,0.06) 1px, transparent 0);
+    background-size: 22px 22px;
+    pointer-events: none;
+  }
+
+  /* ambient corner label */
+  .ambient {
+    position: fixed; left: 24px; bottom: 24px; z-index: 1;
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px;
+    color: rgba(31,27,22,0.45); letter-spacing: 1.5px; text-transform: uppercase;
+    line-height: 1.6;
+  }
+  .ambient b { color: rgba(31,27,22,0.7); font-weight: 600; }
+
+  .ambient-r {
+    position: fixed; right: 24px; bottom: 24px; z-index: 1;
+    display: flex; gap: 8px;
+  }
+  .ambient-r button {
+    appearance: none; border: 0.5px solid rgba(31,27,22,0.15);
+    background: rgba(255,255,255,0.65); backdrop-filter: blur(8px);
+    color: rgba(31,27,22,0.7); padding: 6px 10px; border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px;
+    letter-spacing: 1px; text-transform: uppercase; cursor: pointer;
+  }
+  .ambient-r button.on { background: #1F1B16; color: #FAF7F1; border-color: #1F1B16; }
+
+  @keyframes tapRipple {
+    0%   { opacity: 0;   transform: scale(0.6); }
+    20%  { opacity: 0.7; }
+    100% { opacity: 0;   transform: scale(3); }
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.4; }
+  }
+  @keyframes sparkle {
+    0% { opacity: 0; stroke-dashoffset: 30; }
+    100% { opacity: 1; stroke-dashoffset: 0; }
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .screen-fade { animation: fadeIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="root"></div>
+  </div>
+
+  <div class="ambient">
+    Tito <b>v1.0</b><br/>
+    NFC + iOS · prototipo
+  </div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="tito_ios-frame.jsx"></script>
+  <script type="text/babel" src="tito_tweaks-panel.jsx"></script>
+  <script type="text/babel" src="tito_mascot.jsx"></script>
+  <script type="text/babel" src="tito_screens.jsx"></script>
+
+  <script type="text/babel">
+    const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+      "stage": 2,
+      "hoursToday": 5,
+      "accent": "#C97A5C",
+      "screen": "home"
+    }/*EDITMODE-END*/;
+
+    const SCREENS = [
+      { id: 'home',    name: 'Home' },
+      { id: 'tap',     name: 'Escanear' },
+      { id: 'active',  name: 'Sesión' },
+      { id: 'blocked', name: 'Bloqueado' },
+      { id: 'stats',   name: 'Estadísticas' },
+      { id: 'lab',     name: 'Lab' },
+    ];
+
+    const STAGE_THRESHOLDS = {
+      0: 0,
+      1: 2,
+      2: 10,
+      3: 15,
+      4: 30
+    };
+
+    function App() {
+      const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+      const [screen, setScreen] = React.useState(t.screen || 'home');
+      const [state, setState] = React.useState({
+        currentStage: t.stage,
+        hoursToday: t.hoursToday,
+        totalHours: 47, // acumuladas en la vida
+        cardId: 'TTO-7A3F',
+        blockedApps: ['instagram', 'tiktok', 'youtube'],
+        isBlocked: false,
+      });
+
+      React.useEffect(() => {
+        setState(s => ({ ...s, currentStage: t.stage, hoursToday: t.hoursToday }));
+      }, [t.stage, t.hoursToday]);
+
+      React.useEffect(() => {
+        if (t.screen && t.screen !== screen) setScreen(t.screen);
+      }, [t.screen]);
+
+      const go = (s, patch) => {
+        if (patch) setState(prev => ({ ...prev, ...patch }));
+        setScreen(s);
+        setTweak('screen', s);
+      };
+
+      const screenLabel = SCREENS.find(s => s.id === screen)?.name || screen;
+
+      let content;
+      switch (screen) {
+        case 'home':    content = <HomeScreen    go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        case 'tap':     content = <TapScreen     go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        case 'active':  content = <ActiveScreen  go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        case 'blocked': content = <BlockedScreen go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        case 'stats':   content = <StatsScreen   go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        case 'lab':     content = <LabScreen     go={go} state={state} setState={setState} accent={t.accent}/>; break;
+        default:        content = <HomeScreen    go={go} state={state} setState={setState} accent={t.accent}/>;
+      }
+
+      const dark = screen === 'tap' || screen === 'lab';
+
+      return (
+        <React.Fragment>
+          <div data-screen-label={`${SCREENS.findIndex(s => s.id === screen) + 1} ${screenLabel}`}
+               className="screen-fade" key={screen}>
+            <IOSDevice dark={dark} width={402} height={874}>
+              {content}
+            </IOSDevice>
+          </div>
+
+          <TweaksPanel>
+            <TweakSection label="Tito"/>
+            <TweakSlider  label="Etapa" value={t.stage} min={0} max={4} step={1}
+                          unit="" onChange={(v) => setTweak('stage', v)}/>
+            <div style={{ display: 'flex', gap: 4, marginTop: -4 }}>
+              {[0,1,2,3,4].map(i => (
+                <button key={i} onClick={() => setTweak('stage', i)} style={{
+                  flex: 1, padding: 4, borderRadius: 6,
+                  background: t.stage === i ? 'rgba(0,0,0,0.08)' : 'transparent',
+                  border: '0.5px solid rgba(0,0,0,0.06)', cursor: 'pointer',
+                  display: 'grid', placeItems: 'center',
+                }}>
+                  <TitoChip stage={i} size={24}/>
+                </button>
+              ))}
+            </div>
+
+            <TweakSection label="Sesión"/>
+            <TweakSlider label="Horas hoy" value={t.hoursToday} min={0} max={24} step={0.5}
+                         unit=" h" onChange={(v) => setTweak('hoursToday', v)}/>
+            <TweakColor  label="Acento" value={t.accent}
+                         options={['#C97A5C', '#7A9577', '#6B8EB8', '#1F1B16', '#E0B65C']}
+                         onChange={(v) => setTweak('accent', v)}/>
+
+            <TweakSection label="Pantalla"/>
+            <TweakSelect label="Ir a" value={screen}
+                         options={SCREENS.map(s => ({ value: s.id, label: s.name }))}
+                         onChange={(v) => go(v)}/>
+          </TweaksPanel>
+        </React.Fragment>
+      );
+    }
+
+    // Wait for all babel scripts to load before mounting
+    function tryMount() {
+      if (typeof IOSDevice === 'undefined' || typeof TweaksPanel === 'undefined' ||
+          typeof Tito === 'undefined' || typeof HomeScreen === 'undefined') {
+        return setTimeout(tryMount, 60);
+      }
+      ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+    }
+    tryMount();
+  </script>
+</body>
+</html>
